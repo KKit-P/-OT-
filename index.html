@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OT Money Calculator / OT加班計算機</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; margin: 16px; }
+    h1 { margin: 0 0 12px; font-size: 20px; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px; }
+    label { display:flex; flex-direction:column; font-size:12px; gap:6px; min-width: 180px; }
+    input, select, button { padding:8px 10px; font-size:14px; }
+    button { cursor:pointer; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+    th, td { border: 1px solid #ddd; padding: 8px; font-size: 13px; }
+    th { background:#f5f5f5; text-align:left; }
+    .num { text-align:right; white-space:nowrap; }
+    .muted { color:#666; font-size:12px; line-height: 1.35; }
+    .card { border:1px solid #ddd; border-radius:10px; padding:12px; margin-top:12px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; }
+    .warn { color:#b45309; font-size:12px; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; background:#f3f4f6; font-size:12px; }
+  </style>
+</head>
+<body>
+  <h1>OT (Overtime) Money Calculator / OT加班計算機</h1>
+
+  <div class="row">
+    <label>Year / 年份
+      <input id="year" type="number" min="2000" max="2100" value="2026">
+    </label>
+    <label>Month / 月份
+      <select id="month"></select>
+    </label>
+    <label>Base salary (monthly, HKD) / 月薪底薪(港幣)
+      <input id="baseSalary" type="number" min="0" step="1" value="32200">
+    </label>
+    <label>Emergency (non-working) count (each=1000) / 非工作時間緊急call次數(每次1000)
+      <input id="emgNonWorkCount" type="number" min="0" step="1" value="0">
+    </label>
+
+    <button id="build">Build Days / 生成本月日子</button>
+    <button id="addRow">+ Add OT Row / 加一行OT</button>
+  </div>
+
+  <div class="row">
+    <label>Working-hours emergency call? (fixed 1 × 2500) / 工作時間緊急call？(固定1次×2500)
+      <select id="emgWorkInclude">
+        <option value="0">No / 唔要</option>
+        <option value="1" selected>Yes / 要</option>
+      </select>
+    </label>
+    <label>MPF deduction (HKD) / MPF扣錢(港幣)
+      <input id="mpf" type="number" step="1" value="-1500">
+    </label>
+    <label>落井 count (800 each) / 落井次數(每次800)
+      <input id="workWell" type="number" min="0" step="1" value="0">
+    </label>
+    <label>落屎井 count (1500 each) / 落屎井次數(每次1500)
+      <input id="workPoopWell" type="number" min="0" step="1" value="0">
+    </label>
+  </div>
+
+  <div class="muted">
+    <span class="pill">OT跨日拆段</span>
+    Same day / 同一日：全部分鐘 ×1.5<br>
+    Cross midnight / 跨日：<b>24:00前</b> ×1.5 ＋ <b>00:00後</b> ×2<br>
+    <span class="pill">Auto next-day / 自動變隔日</span>
+    If End Time is earlier than Start Time, it auto sets End Date to next day / 如果結束時間早過開始時間，自動當作第二日
+    <br>
+    <span class="pill">Bonuses default yes / 獎金預設會計</span>
+    Always includes: +1000 (完成所有) +1000 (車費+電話費) / 永遠會加：完成所有 + 車費電話費
+  </div>
+
+  <table id="otTable">
+    <thead>
+      <tr>
+        <th>Date / 日期</th>
+        <th>Start / 開始</th>
+        <th>End Date / 結束日期</th>
+        <th>End / 結束</th>
+        <th class="num">Min &lt;24:00 / 24:00前分鐘</th>
+        <th class="num">Min ≥00:00 / 24:00後分鐘</th>
+        <th class="num">OT Pay / OT人工</th>
+        <th>Note / 備註</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <div class="card">
+    <h3 style="margin:0 0 8px;">Materials claim / 物料報銷（只計金額）</h3>
+    <div class="row">
+      <label>Amount (HKD) / 金額(港幣)
+        <input id="matAmount" type="number" min="0" step="0.01" placeholder="e.g. 120 / 例如 120">
+      </label>
+      <button id="addMat">Add / 加入</button>
+      <button id="clearMat">Clear / 清空</button>
+    </div>
+
+    <table id="matTable">
+      <thead>
+        <tr><th class="num">Amount / 金額</th><th></th></tr>
+      </thead>
+      <tbody></tbody>
+      <tfoot>
+        <tr><th class="num" id="matTotal">$0.00</th><th>Total / 總額</th></tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 8px;">Summary / 總結</h3>
+    <div id="warnings" class="warn"></div>
+    <table>
+      <tbody>
+        <tr><td>Base salary (monthly) / 月薪底薪</td><td class="num" id="baseSalaryOut">$0.00</td></tr>
+        <tr><td>Minute rate / 每分鐘人工</td><td class="num" id="minuteRate">$0.0000</td></tr>
+        <tr><td>Minute rate ×1.5 / 每分鐘人工×1.5</td><td class="num" id="minuteRate15">$0.0000</td></tr>
+        <tr><td>Minute rate ×2 / 每分鐘人工×2</td><td class="num" id="minuteRate2">$0.0000</td></tr>
+
+        <tr><td>OT pay total / OT總人工</td><td class="num" id="otTotal">$0.00</td></tr>
+        <tr><td>Emergency (non-working) total / 非工作時間緊急call總額</td><td class="num" id="emgNonWorkTotal">$0.00</td></tr>
+        <tr><td>Materials total / 物料報銷總額</td><td class="num" id="materialsTotal">$0.00</td></tr>
+        <tr><td>Bonuses total (default yes) / 獎金總額(預設計)</td><td class="num" id="bonusesTotal">$0.00</td></tr>
+        <tr><td>Emergency (working hours) (fixed 1) / 工作時間緊急call(固定1次)</td><td class="num" id="emgWorkTotal">$0.00</td></tr>
+        <tr><td>Special work total / 特別工作總額</td><td class="num" id="specialTotal">$0.00</td></tr>
+        <tr><td>MPF / MPF扣錢</td><td class="num" id="mpfOut">$0.00</td></tr>
+        <tr><th>TOTAL PAYOUT / 總共可以拎到</th><th class="num" id="grandTotal">$0.00</th></tr>
+      </tbody>
+    </table>
+    <div class="row" style="margin-top:10px;">
+      <button id="export">Export Excel (.xlsx) / 匯出Excel</button>
+    </div>
+  </div>
+
+  <!-- SheetJS (xlsx) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    // constants / 固定數
+    const MUL_BEFORE = 1.5; // 24:00前
+    const MUL_AFTER  = 2.0; // 24:00後
+    const EMG_NONWORK_PER = 1000;
+    const BONUS_COMPLETE = 1000;   // 永遠計
+    const BONUS_TRANSPORT = 1000;  // 永遠計
+    const EMG_WORK_FIXED = 2500;   // 固定1次
+    const WELL_PER = 800;
+    const POOPWELL_PER = 1500;
+
+    // init month options
+    const monthSel = $("month");
+    for (let m = 1; m <= 12; m++) {
+      const opt = document.createElement("option");
+      opt.value = String(m);
+      opt.textContent = String(m);
+      if (m === (new Date().getMonth() + 1)) opt.selected = true;
+      monthSel.appendChild(opt);
+    }
+
+    const otBody = $("otTable").querySelector("tbody");
+    const matBody = $("matTable").querySelector("tbody");
+    let materials = [];
+
+    function fmtMoney(n) {
+      const v = Number(n || 0);
+      return "$" + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function fmtMoney4(n) {
+      const v = Number(n || 0);
+      return "$" + v.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+    }
+
+    function dateStr(y, m, d) {
+      const mm = String(m).padStart(2, "0");
+      const dd = String(d).padStart(2, "0");
+      return `${y}-${mm}-${dd}`;
+    }
+
+    function addDays(dateStrISO, days) {
+      const dt = new Date(dateStrISO + "T00:00:00");
+      dt.setDate(dt.getDate() + days);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, "0");
+      const d = String(dt.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    // Auto next-day: if end time < start time and end date == start date => end date +1
+    function autoAdjustEndDate(inpStartDate, inpStartTime, inpEndDate, inpEndTime) {
+      const sd = inpStartDate.value;
+      const st = inpStartTime.value;
+      const ed = inpEndDate.value;
+      const et = inpEndTime.value;
+      if (!sd || !st || !et) return;
+      if (!ed) {
+        inpEndDate.value = sd;
+        return;
+      }
+      if (ed !== sd) return;
+
+      const s = new Date(sd + "T" + st + ":00");
+      const eSame = new Date(sd + "T" + et + ":00");
+      if (eSame < s) {
+        inpEndDate.value = addDays(sd, 1);
+      }
+    }
+
+    // Calculate split minutes
+    function calcSplitMinutes(startDate, startTime, endDate, endTime, warnings) {
+      if (!startDate || !startTime || !endDate || !endTime) {
+        return { before: null, after: null };
+      }
+      const s = new Date(startDate + "T" + startTime + ":00");
+      const e = new Date(endDate + "T" + endTime + ":00");
+
+      const diffMin = (e - s) / 60000;
+      if (diffMin < 0) {
+        warnings.push("Negative duration / 時間倒轉：請檢查開始/結束日期時間");
+        return { before: null, after: null };
+      }
+
+      if (startDate === endDate) {
+        return { before: Math.round(diffMin), after: 0 };
+      }
+
+      const sd = new Date(startDate + "T00:00:00");
+      const ed = new Date(endDate + "T00:00:00");
+      const dayDiff = Math.round((ed - sd) / (24*3600*1000));
+      if (dayDiff > 1) warnings.push("Spans more than 1 day / 超過1日：請檢查日期");
+
+      const mid = new Date(startDate + "T24:00:00");
+      const before = Math.max(0, (mid - s) / 60000);
+
+      const zero = new Date(endDate + "T00:00:00");
+      const after = Math.max(0, (e - zero) / 60000);
+
+      return { before: Math.round(before), after: Math.round(after) };
+    }
+
+    function addOtRow(prefDate = "") {
+      const tr = document.createElement("tr");
+
+      const tdDate = document.createElement("td");
+      const inpDate = document.createElement("input");
+      inpDate.type = "date";
+      inpDate.value = prefDate;
+      tdDate.appendChild(inpDate);
+
+      const tdStart = document.createElement("td");
+      const inpStart = document.createElement("input");
+      inpStart.type = "time";
+      tdStart.appendChild(inpStart);
+
+      const tdEndDate = document.createElement("td");
+      const inpEndDate = document.createElement("input");
+      inpEndDate.type = "date";
+      inpEndDate.value = prefDate;
+      tdEndDate.appendChild(inpEndDate);
+
+      const tdEnd = document.createElement("td");
+      const inpEnd = document.createElement("input");
+      inpEnd.type = "time";
+      tdEnd.appendChild(inpEnd);
+
+      const tdBefore = document.createElement("td"); tdBefore.className = "num";
+      const tdAfter  = document.createElement("td"); tdAfter.className = "num";
+      const tdPay    = document.createElement("td"); tdPay.className = "num";
+      const tdNote   = document.createElement("td");
+      const inpNote  = document.createElement("input");
+      inpNote.placeholder = "optional / 可留空";
+      tdNote.appendChild(inpNote);
+
+      tr.append(tdDate, tdStart, tdEndDate, tdEnd, tdBefore, tdAfter, tdPay, tdNote);
+      otBody.appendChild(tr);
+
+      const onChange = () => {
+        autoAdjustEndDate(inpDate, inpStart, inpEndDate, inpEnd);
+        recalcAll();
+      };
+      [inpDate, inpStart, inpEndDate, inpEnd, inpNote].forEach(el => el.addEventListener("input", onChange));
+    }
+
+    function buildDays() {
+      otBody.innerHTML = "";
+      const y = Number($("year").value);
+      const m = Number($("month").value);
+      const daysInMonth = new Date(y, m, 0).getDate();
+      for (let d = 1; d <= daysInMonth; d++) addOtRow(dateStr(y, m, d));
+      recalcAll();
+    }
+
+    function recalcAll() {
+      const baseSalary = Number($("baseSalary").value || 0);
+      const minuteRate = (baseSalary * 12) / 365 / 9 / 60;
+
+      $("baseSalaryOut").textContent = fmtMoney(baseSalary);
+      $("minuteRate").textContent = fmtMoney4(minuteRate);
+      $("minuteRate15").textContent = fmtMoney4(minuteRate * 1.5);
+      $("minuteRate2").textContent  = fmtMoney4(minuteRate * 2);
+
+      const warnings = [];
+      let otTotal = 0;
+
+      [...otBody.querySelectorAll("tr")].forEach(tr => {
+        const startDate = tr.children[0].querySelector("input").value;
+        const startTime = tr.children[1].querySelector("input").value;
+        const endDate   = tr.children[2].querySelector("input").value;
+        const endTime   = tr.children[3].querySelector("input").value;
+
+        const split = calcSplitMinutes(startDate, startTime, endDate, endTime, warnings);
+        const before = split.before;
+        const after  = split.after;
+
+        const pay = (before != null && after != null)
+          ? ((before * MUL_BEFORE + after * MUL_AFTER) * minuteRate)
+          : 0;
+
+        tr.children[4].textContent = (before == null) ? "" : String(before);
+        tr.children[5].textContent = (after == null) ? "" : String(after);
+        tr.children[6].textContent = (before == null) ? "" : fmtMoney(pay);
+
+        otTotal += pay;
+      });
+
+      const emgNonWorkCount = Number($("emgNonWorkCount").value || 0);
+      const emgNonWorkTotal = emgNonWorkCount * EMG_NONWORK_PER;
+
+      const matTotal = materials.reduce((s, x) => s + Number(x.amount || 0), 0);
+
+      const bonusesTotal = BONUS_COMPLETE + BONUS_TRANSPORT;
+
+      const emgWorkInclude = Number($("emgWorkInclude").value || 0);
+      const emgWorkTotal = emgWorkInclude ? EMG_WORK_FIXED : 0;
+
+      const well = Number($("workWell").value || 0) * WELL_PER;
+      const poopWell = Number($("workPoopWell").value || 0) * POOPWELL_PER;
+      const specialTotal = well + poopWell;
+
+      const mpf = Number($("mpf").value || 0);
+
+      const grand = otTotal + emgNonWorkTotal + matTotal + bonusesTotal + emgWorkTotal + specialTotal + mpf;
+
+      $("otTotal").textContent = fmtMoney(otTotal);
+      $("emgNonWorkTotal").textContent = fmtMoney(emgNonWorkTotal);
+      $("materialsTotal").textContent = fmtMoney(matTotal);
+      $("bonusesTotal").textContent = fmtMoney(bonusesTotal);
+      $("emgWorkTotal").textContent = fmtMoney(emgWorkTotal);
+      $("specialTotal").textContent = fmtMoney(specialTotal);
+      $("mpfOut").textContent = fmtMoney(mpf);
+      $("grandTotal").textContent = fmtMoney(grand);
+
+      $("warnings").textContent = warnings.length
+        ? ("Warnings / 提示: " + [...new Set(warnings)].join(" | "))
+        : "";
+    }
+
+    // Materials UI (amount only)
+    function renderMaterials() {
+      matBody.innerHTML = "";
+      materials.forEach((m, idx) => {
+        const tr = document.createElement("tr");
+        const td1 = document.createElement("td"); td1.className = "num"; td1.textContent = fmtMoney(m.amount);
+        const td2 = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.textContent = "Remove / 刪除";
+        btn.onclick = () => { materials.splice(idx, 1); renderMaterials(); recalcAll(); };
+        td2.appendChild(btn);
+        tr.append(td1, td2);
+        matBody.appendChild(tr);
+      });
+
+      const matTotal = materials.reduce((s, x) => s + Number(x.amount || 0), 0);
+      $("matTotal").textContent = fmtMoney(matTotal);
+
+      recalcAll();
+    }
+
+    $("addMat").addEventListener("click", () => {
+      const amount = Number($("matAmount").value || 0);
+      if (amount <= 0) return alert("Please enter amount > 0 / 請輸入大過0嘅金額");
+      materials.push({ amount });
+      $("matAmount").value = "";
+      renderMaterials();
+    });
+
+    $("clearMat").addEventListener("click", () => {
+      materials = [];
+      renderMaterials();
+    });
+
+    // Buttons / inputs
+    $("build").addEventListener("click", buildDays);
+    $("addRow").addEventListener("click", () => addOtRow(""));
+    ["baseSalary","emgNonWorkCount","mpf","workWell","workPoopWell","emgWorkInclude"]
+      .forEach(id => $(id).addEventListener("input", recalcAll));
+
+    // Export Excel bilingual + split OT columns + show base & rate* multipliers
+    $("export").addEventListener("click", () => {
+      const baseSalary = Number($("baseSalary").value || 0);
+      const mpf = Number($("mpf").value || 0);
+      const emgNonWorkCount = Number($("emgNonWorkCount").value || 0);
+      const emgWorkInclude = Number($("emgWorkInclude").value || 0);
+      const workWell = Number($("workWell").value || 0);
+      const workPoop = Number($("workPoopWell").value || 0);
+
+      const wb = XLSX.utils.book_new();
+
+      // Inputs sheet bilingual
+      const inputs = [
+        ["Field / 欄位", "Value / 數值", "Notes / 備註"],
+        ["Base salary (monthly) / 月薪底薪", baseSalary, "HKD / 港幣"],
+        ["Minute rate / 每分鐘人工", null, "base*12/365/9/60"],
+        ["OT multiplier before 24:00 / 24:00前OT倍數", MUL_BEFORE, ""],
+        ["OT multiplier after 24:00 / 24:00後OT倍數", MUL_AFTER, ""],
+        ["Emergency call (non-working) per case / 非工作時間緊急call每次", EMG_NONWORK_PER, ""],
+        ["Bonus complete (default yes) / 完成所有(預設計)", BONUS_COMPLETE, "Always included / 永遠計"],
+        ["Bonus transport+telephone (default yes) / 車費+電話費(預設計)", BONUS_TRANSPORT, "Always included / 永遠計"],
+        ["Emergency call (working hours) fixed / 工作時間緊急call固定", EMG_WORK_FIXED, "Count fixed 1 / 永遠1次"],
+        ["MPF / MPF扣錢", mpf, ""],
+        ["落井 per case / 落井每次", WELL_PER, ""],
+        ["落屎井 per case / 落屎井每次", POOPWELL_PER, ""],
+      ];
+      const wsInputs = XLSX.utils.aoa_to_sheet(inputs);
+      wsInputs["B3"] = { t:"n", f:"B2*12/365/9/60" };
+      XLSX.utils.book_append_sheet(wb, wsInputs, "Inputs_輸入");
+
+      // OT Log sheet bilingual with split minutes
+      const otHeader = [
+        "Start Date / 開始日期",
+        "Start Time / 開始時間",
+        "End Date / 結束日期",
+        "End Time / 結束時間",
+        "Minutes before 24:00 / 24:00前分鐘",
+        "Minutes after 24:00 / 24:00後分鐘",
+        "OT Pay / OT人工",
+        "Note / 備註"
+      ];
+      const otRows = [otHeader];
+      const trs = [...otBody.querySelectorAll("tr")];
+
+      trs.forEach(tr => {
+        const startDate = tr.children[0].querySelector("input").value;
+        const startTime = tr.children[1].querySelector("input").value;
+        const endDate   = tr.children[2].querySelector("input").value;
+        const endTime   = tr.children[3].querySelector("input").value;
+        const note      = tr.children[7].querySelector("input").value || "";
+        otRows.push([startDate, startTime, endDate, endTime, null, null, null, note]);
+      });
+
+      const wsOT = XLSX.utils.aoa_to_sheet(otRows);
+
+      for (let i = 0; i < trs.length; i++) {
+        const r = i + 2;
+        wsOT[`E${r}`] = { t:"n", f:
+          `IF(OR(A${r}="",B${r}="",C${r}="",D${r}=""),"",` +
+          `IF(C${r}=A${r},MAX(0,(MIN(D${r},TIME(23,59,59))-B${r})*1440),` +
+          `IF(C${r}=A${r}+1,MAX(0,(1-B${r})*1440),"" )))`
+        };
+        wsOT[`F${r}`] = { t:"n", f:
+          `IF(OR(A${r}="",B${r}="",C${r}="",D${r}=""),"",` +
+          `IF(C${r}=A${r}+1,MAX(0,(D${r}-TIME(0,0,0))*1440),0))`
+        };
+        wsOT[`G${r}`] = { t:"n", f:
+          `IF(OR(E${r}="",F${r}=""),"",` +
+          `(E${r}*Inputs_輸入!$B$4 + F${r}*Inputs_輸入!$B$5)*Inputs_輸入!$B$3)`
+        };
+      }
+      XLSX.utils.book_append_sheet(wb, wsOT, "OT_Log_加班紀錄");
+
+      // Materials sheet bilingual (amount only)
+      const matRows = [["Amount (HKD) / 金額(港幣)"]];
+      materials.forEach(m => matRows.push([Number(m.amount || 0)]));
+      matRows.push([null]);
+      const wsMat = XLSX.utils.aoa_to_sheet(matRows);
+      const totalRow = matRows.length;
+      wsMat[`A${totalRow}`] = { t:"n", f:`IFERROR(SUM(A2:A${totalRow-1}),0)` };
+      XLSX.utils.book_append_sheet(wb, wsMat, "Materials_物料報銷");
+
+      // Summary sheet bilingual (NOW includes base + minute rate + rate*1.5 + rate*2)
+      const summary = [
+        ["Field / 欄位", "Value / 數值"],
+        ["Base salary (monthly) / 月薪底薪", baseSalary],
+        ["Minute rate / 每分鐘人工", null],
+        ["Minute rate ×1.5 / 每分鐘人工×1.5", null],
+        ["Minute rate ×2 / 每分鐘人工×2", null],
+
+        ["OT pay total / OT總人工", null],
+        ["Emergency (non-working) count / 非工作時間緊急call次數", emgNonWorkCount],
+        ["Emergency (non-working) pay / 非工作時間緊急call金額", null],
+        ["Materials total / 物料報銷總額", null],
+        ["Bonuses total (default yes) / 獎金總額(預設計)", null],
+        ["Emergency (working hours) include? / 要唔要計工作時間緊急call？(0/1)", emgWorkInclude],
+        ["Emergency (working hours) pay (fixed 1) / 工作時間緊急call金額(固定1次)", null],
+        ["落井 count / 落井次數", workWell],
+        ["落井 pay / 落井金額", null],
+        ["落屎井 count / 落屎井次數", workPoop],
+        ["落屎井 pay / 落屎井金額", null],
+        ["MPF / MPF扣錢", null],
+        ["TOTAL PAYOUT / 總共可以拎到", null],
+      ];
+      const wsSum = XLSX.utils.aoa_to_sheet(summary);
+
+      const otEnd = trs.length + 1;
+
+      // base & rates
+      wsSum["B3"] = { t:"n", f:`Inputs_輸入!$B$3` };
+      wsSum["B4"] = { t:"n", f:`Inputs_輸入!$B$3*1.5` };
+      wsSum["B5"] = { t:"n", f:`Inputs_輸入!$B$3*2` };
+
+      // shifted rows after inserting 4 lines
+      wsSum["B6"]  = { t:"n", f:`SUM(OT_Log_加班紀錄!G2:G${otEnd})` };     // OT total
+      wsSum["B8"]  = { t:"n", f:`B7*Inputs_輸入!$B$6` };                   // non-work emg pay
+      wsSum["B9"]  = { t:"n", f:`IFERROR(Materials_物料報銷!A${totalRow},0)` };
+      wsSum["B10"] = { t:"n", f:`Inputs_輸入!$B$7 + Inputs_輸入!$B$8` };   // bonuses
+      wsSum["B12"] = { t:"n", f:`IF(B11=1,Inputs_輸入!$B$9,0)` };          // work emg fixed
+      wsSum["B14"] = { t:"n", f:`B13*Inputs_輸入!$B$11` };                 // well pay
+      wsSum["B16"] = { t:"n", f:`B15*Inputs_輸入!$B$12` };                 // poop well pay
+      wsSum["B17"] = { t:"n", f:`Inputs_輸入!$B$10` };                     // mpf
+      wsSum["B18"] = { t:"n", f:`B6+B8+B9+B10+B12+B14+B16+B17` };          // total payout
+
+      XLSX.utils.book_append_sheet(wb, wsSum, "Summary_總結");
+
+      XLSX.writeFile(wb, "OT_Calculation_bilingual.xlsx");
+    });
+
+    // start
+    buildDays();
+  </script>
+</body>
+</html>
